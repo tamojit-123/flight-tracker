@@ -1,4 +1,4 @@
-import { rateLimiter } from '@/lib/rateLimiter';
+import { rateLimiter, getClientIp } from '@/lib/rateLimiter';
 import { adsbResponseToStates } from '@/lib/flightParser';
 
 // Simple in-memory cache to reduce API calls
@@ -133,7 +133,7 @@ async function fetchAllFlights() {
 }
 
 export async function GET(req) {
-  const ip = req.headers.get('x-forwarded-for') ?? 'unknown';
+  const ip = getClientIp(req);
   if (!rateLimiter.check(ip)) {
     return Response.json({ error: 'Rate limited', states: [] }, { status: 429 });
   }

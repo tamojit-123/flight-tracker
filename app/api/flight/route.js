@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { rateLimiter } from '@/lib/rateLimiter';
+import { rateLimiter, getClientIp } from '@/lib/rateLimiter';
 import { adsbResponseToStates } from '@/lib/flightParser';
 
 const querySchema = z.object({
@@ -8,7 +8,7 @@ const querySchema = z.object({
 });
 
 export async function GET(req) {
-  const ip = req.headers.get('x-forwarded-for') ?? 'unknown';
+  const ip = getClientIp(req);
   if (!rateLimiter.check(ip)) {
     return Response.json({ error: 'Rate limit exceeded' }, { status: 429 });
   }

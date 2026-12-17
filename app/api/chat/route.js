@@ -1,5 +1,6 @@
 import { HfInference } from '@huggingface/inference';
 import { sanitizePrompt } from '@/lib/promptSanitizer';
+import { rateLimiter, getClientIp } from '@/lib/rateLimiter';
 import { z } from 'zod';
 
 const bodySchema = z.object({
@@ -11,6 +12,11 @@ const bodySchema = z.object({
 });
 
 export async function POST(req) {
+  const ip = getClientIp(req);
+  if (!rateLimiter.check(ip)) {
+    return Response.json({ error: 'Rate limit exceeded' }, { status: 429 });
+  }
+
   const raw = await req.json().catch(() => null);
   if (!raw) return Response.json({ error: 'Invalid JSON' }, { status: 400 });
 
