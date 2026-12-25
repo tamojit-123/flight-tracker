@@ -1,44 +1,66 @@
 'use client';
 import { useEffect, useRef } from 'react';
 
+function toGeoJSON(flights) {
+  return {
+    type: 'FeatureCollection',
+    features: (flights || []).map(f => ({
+      type: 'Feature',
+      geometry: {
+        type: 'Point',
+        coordinates: [f.longitude, f.latitude],
+      },
+      properties: {
+        icao24: f.icao24,
+        callsign: f.callsign || '------',
+        altitude: f.baro_altitude || 0,
+        velocity: f.velocity || 0,
+        heading: f.true_track || f.heading || 0,
+        on_ground: f.on_ground || false,
+        country: f.origin_country || 'Unknown',
+        squawk: f.squawk || '0000',
+        vert_rate: f.vertical_rate || 0,
+        last_contact: f.last_contact || 0,
+        color: f.on_ground ? '#FF3A5C' : f.baro_altitude > 10000 ? '#00D4FF' : f.baro_altitude > 5000 ? '#ffffff' : '#FFB800',
+      },
+    })),
+  };
+}
+
 export function FlightLayer({ map, flights, onFlightClick }) {
-  const sourceRef = useRef(null);
   const layerAddedRef = useRef(false);
+  const onFlightClickRef = useRef(onFlightClick);
+  const flightsRef = useRef(flights);
 
   useEffect(() => {
-    if (!map || !flights || !map.loaded) return;
+    onFlightClickRef.current = onFlightClick;
+  }, [onFlightClick]);
 
-    const geojson = {
-      type: 'FeatureCollection',
-      features: flights.map(f => ({
-        type: 'Feature',
-        geometry: {
-          type: 'Point',
-          coordinates: [f.longitude, f.latitude],
-        },
-        properties: {
-          icao24: f.icao24,
-          callsign: f.callsign || '------',
-          altitude: f.baro_altitude || 0,
-          velocity: f.velocity || 0,
-          heading: f.true_track || f.heading || 0,
-          on_ground: f.on_ground || false,
-          country: f.origin_country || 'Unknown',
-          squawk: f.squawk || '0000',
-          vert_rate: f.vertical_rate || 0,
-          last_contact: f.last_contact || 0,
-          color: f.on_ground ? '#FF3A5C' : f.baro_altitude > 10000 ? '#00D4FF' : f.baro_altitude > 5000 ? '#ffffff' : '#FFB800',
-        },
-      })),
+  useEffect(() => {
+    flightsRef.current = flights;
+  }, [flights]);
+
+  // Setup source, layers, and event listeners once per map instance
+  useEffect(() => {
+    if (!map || !map.loaded()) return;
+
+    const handleClick = (e) => {
+      if (e.features && e.features[0]) {
+        onFlightClickRef.current?.(e.features[0].properties);
+      }
+    };
+    const handleMouseEnter = () => {
+      map.getCanvas().style.cursor = 'pointer';
+    };
+    const handleMouseLeave = () => {
+      map.getCanvas().style.cursor = '';
     };
 
     try {
-      if (map.getSource('flights')) {
-        map.getSource('flights').setData(geojson);
-      } else if (!layerAddedRef.current) {
+      if (!map.getSource('flights')) {
         map.addSource('flights', {
           type: 'geojson',
-          data: geojson,
+          data: toGeoJSON(flightsRef.current),
         });
 
         map.addLayer({
@@ -80,21 +102,10 @@ export function FlightLayer({ map, flights, onFlightClick }) {
           },
         });
 
+        map.on('click', 'flight-points', handleClick);
+        map.on('mouseenter', 'flight-points', handleMouseEnter);
+        map.on('mouseleave', 'flight-points', handleMouseLeave);
         layerAddedRef.current = true;
-
-        map.on('click', 'flight-points', (e) => {
-          if (e.features && e.features[0]) {
-            onFlightClick && onFlightClick(e.features[0].properties);
-          }
-        });
-
-        map.on('mouseenter', 'flight-points', () => {
-          map.getCanvas().style.cursor = 'pointer';
-        });
-
-        map.on('mouseleave', 'flight-points', () => {
-          map.getCanvas().style.cursor = '';
-        });
       }
     } catch (err) {
       console.warn('FlightLayer error:', err);
@@ -102,7 +113,10 @@ export function FlightLayer({ map, flights, onFlightClick }) {
 
     return () => {
       try {
-        if (layerAddedRef.current && map && map.loaded()) {
+        if (layerAddedRef.current && map && !map.isRemoved?.()) {
+          map.off('click', 'flight-points', handleClick);
+          map.off('mouseenter', 'flight-points', handleMouseEnter);
+          map.off('mouseleave', 'flight-points', handleMouseLeave);
           if (map.getLayer('flight-labels')) map.removeLayer('flight-labels');
           if (map.getLayer('flight-points')) map.removeLayer('flight-points');
           if (map.getSource('flights')) map.removeSource('flights');
@@ -112,7 +126,20 @@ export function FlightLayer({ map, flights, onFlightClick }) {
         // Map may have been removed, ignore cleanup errors
       }
     };
-  }, [map, flights, onFlightClick]);
+  }, [map]);
+
+  // Update GeoJSON data in-place on each poll/filter update without tearing down layers
+  useEffect(() => {
+    if (!map || !flights) return;
+    try {
+      const source = map.getSource('flights');
+      if (source) {
+        source.setData(toGeoJSON(flights));
+      }
+    } catch (err) {
+      console.warn('FlightLayer update error:', err);
+    }
+  }, [map, flights]);
 
   return null;
 }

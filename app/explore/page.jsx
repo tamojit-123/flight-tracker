@@ -1,18 +1,15 @@
 'use client';
-import { useState, useEffect, useCallback, useMemo } from 'react';
-import { Drawer, Slider, Switch, Select, Button, Group, Paper, Text, Badge, Stack, ScrollArea } from '@mantine/core';
-import { useDisclosure } from '@mantine/hooks';
-import { notifications } from '@mantine/notifications';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { Drawer, RangeSlider, Switch, Select, Button, Group, Paper, Text, Stack } from '@mantine/core';
 import { motion, AnimatePresence } from 'motion/react';
 import dynamic from 'next/dynamic';
 import { IconFilter, IconX, IconExternalLink } from '@tabler/icons-react';
 import { useUIStore } from '@/store/uiStore';
-import { FlightHUD } from '@/components/flight/FlightHUD';
-import { StatusBadge, FlightBadge, CountryBadge } from '@/components/flight/FlightBadge';
+import { StatusBadge, FlightBadge } from '@/components/flight/FlightBadge';
 import { RadarSpinner } from '@/components/ui/RadarSpinner';
-import { parseOpenSkyResponse } from '@/lib/flightParser';
+import { parseOpenSkyResponse, getCountryFlag, formatAltitude, formatSpeed, formatHeading } from '@/lib/flightParser';
 import { classifyAircraft, getAircraftIcon } from '@/lib/aircraftClassifier';
-import { getCountryFlag, formatAltitude, formatSpeed, formatHeading } from '@/lib/flightParser';
+import { DEFAULT_FILTERS, filterFlights } from '@/lib/flightFilters';
 import styles from '@/styles/modules/Map.module.css';
 
 const FlightGlobe = dynamic(
@@ -147,21 +144,43 @@ function FlightDetailPanel({ flight, onClose }) {
   );
 }
 
-function FilterPanel({ opened, onClose }) {
-  const { filterOpen, setFilterOpen } = useUIStore();
-  const [altitudeRange, setAltitudeRange] = useState([0, 13000]);
-  const [speedRange, setSpeedRange] = useState([0, 350]);
-  const [groundOnly, setGroundOnly] = useState(false);
-  const [aircraftType, setAircraftType] = useState('');
+function FilterPanel({ opened, onClose, filters, onApply }) {
+  const [altitudeRange, setAltitudeRange] = useState(filters.altitudeRange);
+  const [speedRange, setSpeedRange] = useState(filters.speedRange);
+  const [groundOnly, setGroundOnly] = useState(filters.groundOnly);
+  const [aircraftType, setAircraftType] = useState(filters.aircraftType);
 
-  const handleClose = () => {
-    setFilterOpen(false);
+  useEffect(() => {
+    if (opened) {
+      setAltitudeRange(filters.altitudeRange);
+      setSpeedRange(filters.speedRange);
+      setGroundOnly(filters.groundOnly);
+      setAircraftType(filters.aircraftType);
+    }
+  }, [opened, filters]);
+
+  const handleApply = () => {
+    onApply({
+      altitudeRange,
+      speedRange,
+      groundOnly,
+      aircraftType: aircraftType || '',
+    });
+    onClose();
+  };
+
+  const handleReset = () => {
+    setAltitudeRange(DEFAULT_FILTERS.altitudeRange);
+    setSpeedRange(DEFAULT_FILTERS.speedRange);
+    setGroundOnly(DEFAULT_FILTERS.groundOnly);
+    setAircraftType(DEFAULT_FILTERS.aircraftType);
+    onApply(DEFAULT_FILTERS);
   };
 
   return (
     <Drawer
       opened={opened}
-      onClose={handleClose}
+      onClose={onClose}
       position="left"
       size={320}
       title={
@@ -179,7 +198,7 @@ function FilterPanel({ opened, onClose }) {
           <Text size="sm" fw={600} mb="xs" style={{ color: 'var(--text)' }}>
             Altitude (meters)
           </Text>
-          <Slider
+          <RangeSlider
             value={altitudeRange}
             onChange={setAltitudeRange}
             min={0}
@@ -197,7 +216,7 @@ function FilterPanel({ opened, onClose }) {
           <Text size="sm" fw={600} mb="xs" style={{ color: 'var(--text)' }}>
             Speed (m/s)
           </Text>
-          <Slider
+          <RangeSlider
             value={speedRange}
             onChange={setSpeedRange}
             min={0}
@@ -221,7 +240,7 @@ function FilterPanel({ opened, onClose }) {
         <Select
           label="Aircraft type"
           value={aircraftType}
-          onChange={setAircraftType}
+          onChange={(val) => setAircraftType(val || '')}
           placeholder="All types"
           data={[
             { value: '', label: 'All types' },
@@ -234,15 +253,10 @@ function FilterPanel({ opened, onClose }) {
         />
 
         <Group>
-          <Button variant="outline" color="gray" onClick={() => {
-            setAltitudeRange([0, 13000]);
-            setSpeedRange([0, 350]);
-            setGroundOnly(false);
-            setAircraftType('');
-          }}>
+          <Button variant="outline" color="gray" onClick={handleReset}>
             Reset
           </Button>
-          <Button color="cyan" onClick={handleClose}>
+          <Button color="cyan" onClick={handleApply}>
             Apply
           </Button>
         </Group>
@@ -253,11 +267,18 @@ function FilterPanel({ opened, onClose }) {
 
 export default function ExplorePage() {
   const [flights, setFlights] = useState([]);
+  const [filters, setFilters] = useState(DEFAULT_FILTERS);
   const [isLoading, setIsLoading] = useState(true);
   const [selectedFlight, setSelectedFlight] = useState(null);
   const [error, setError] = useState(null);
   const { filterOpen, setFilterOpen } = useUIStore();
   const [showDetail, setShowDetail] = useState(false);
+  const hasFlightsRef = useRef(false);
+
+  const filteredFlights = useMemo(
+    () => filterFlights(flights, filters),
+    [flights, filters]
+  );
 
   const fetchFlights = useCallback(async () => {
     try {
@@ -268,6 +289,7 @@ export default function ExplorePage() {
         const data = await res.json();
         const parsed = parseOpenSkyResponse(data);
         setFlights(parsed);
+        hasFlightsRef.current = parsed.length > 0;
         
         // Check if API is in degraded mode (returning empty data)
         if (data.error || (parsed.length === 0 && data.states !== undefined)) {
@@ -284,18 +306,18 @@ export default function ExplorePage() {
         } else {
           setError(errorData.error || `Server error: ${res.status}`);
         }
-        if (flights.length === 0) setFlights([]);
+        if (!hasFlightsRef.current) setFlights([]);
       }
     } catch (err) {
       console.warn('Fetch error:', err.message);
-      if (flights.length === 0) {
+      if (!hasFlightsRef.current) {
         setError('Unable to connect to flight data services');
         setFlights([]);
       }
     } finally {
       setIsLoading(false);
     }
-  }, [flights.length]);
+  }, []);
 
   useEffect(() => {
     fetchFlights();
@@ -304,12 +326,12 @@ export default function ExplorePage() {
   }, [fetchFlights]);
 
   const handleFlightClick = useCallback((flightProps) => {
-    const flight = flights.find(f => f.icao24 === flightProps.icao24);
+    const flight = filteredFlights.find(f => f.icao24 === flightProps.icao24);
     if (flight) {
       setSelectedFlight(flight);
       setShowDetail(true);
     }
-  }, [flights]);
+  }, [filteredFlights]);
 
   const handleCloseDetail = () => {
     setShowDetail(false);
@@ -323,7 +345,7 @@ export default function ExplorePage() {
 
       <div style={{ position: 'relative', height: '100vh', width: '100%' }}>
         <FlightGlobe
-          flights={flights}
+          flights={filteredFlights}
           selectedFlight={selectedFlight}
           onFlightClick={handleFlightClick}
           className={styles.map}
@@ -331,7 +353,7 @@ export default function ExplorePage() {
 
         <div className={styles.badge}>
           <span className={styles.badgeDot} />
-          {flights.length.toLocaleString()} FLIGHTS TRACKED
+          {filteredFlights.length.toLocaleString()} FLIGHTS TRACKED
         </div>
 
         <button
@@ -360,7 +382,12 @@ export default function ExplorePage() {
           FILTERS
         </button>
 
-        <FilterPanel opened={filterOpen} onClose={() => setFilterOpen(false)} />
+        <FilterPanel
+          opened={filterOpen}
+          onClose={() => setFilterOpen(false)}
+          filters={filters}
+          onApply={setFilters}
+        />
 
         <AnimatePresence>
           {showDetail && selectedFlight && (
