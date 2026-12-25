@@ -44,8 +44,11 @@ async function fetchAllFlights() {
   const regions = [
     { lat: 40, lon: -74, dist: 250 },   // US East
     { lat: 34, lon: -118, dist: 250 },  // US West
-    { lat: 50, lon: 8, dist: 250 },     // Central Europe
+    { lat: 51, lon: 0, dist: 250 },     // UK / Western Europe
+    { lat: 48, lon: 11, dist: 250 },    // Central Europe
     { lat: 25, lon: 55, dist: 250 },    // Middle East
+    { lat: 19, lon: 73, dist: 250 },    // India
+    { lat: 1, lon: 104, dist: 250 },    // Southeast Asia
     { lat: 35, lon: 139, dist: 250 },   // East Asia
     { lat: -33, lon: 151, dist: 250 },  // Australia
   ];
