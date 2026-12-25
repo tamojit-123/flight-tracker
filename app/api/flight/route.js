@@ -25,7 +25,7 @@ export async function GET(req) {
       ? `https://opensky-network.org/api/states/all?icao24=${icao24.toLowerCase()}`
       : `https://opensky-network.org/api/states/all`;
     const res = await fetch(url, {
-      signal: AbortSignal.timeout(5000),
+      signal: AbortSignal.timeout(3500),
       headers: { 'User-Agent': 'AeroTrack/1.0 (open-source flight tracker)' },
       cache: 'no-store',
     });
