@@ -40,51 +40,56 @@ async function fetchAllFlights() {
     console.warn('OpenSky failed:', err.message);
   }
 
-  // Fallback: ADS-B.lol v2 regional queries (/dist/250 is the max supported radius) in parallel
-  try {
-    console.log('Fetching from ADSB.lol (multi-region)...');
-    const regions = [
-      { lat: 40, lon: -74, dist: 250 },   // US East
-      { lat: 34, lon: -118, dist: 250 },  // US West
-      { lat: 50, lon: 8, dist: 250 },     // Central Europe
-      { lat: 25, lon: 55, dist: 250 },    // Middle East
-      { lat: 35, lon: 139, dist: 250 },   // East Asia
-      { lat: -33, lon: 151, dist: 250 },  // Australia
-    ];
+  // Fallback: ADS-B.lol v2 regional queries (/dist/250 is the max supported radius), then opendata.adsb.fi
+  const regions = [
+    { lat: 40, lon: -74, dist: 250 },   // US East
+    { lat: 34, lon: -118, dist: 250 },  // US West
+    { lat: 50, lon: 8, dist: 250 },     // Central Europe
+    { lat: 25, lon: 55, dist: 250 },    // Middle East
+    { lat: 35, lon: 139, dist: 250 },   // East Asia
+    { lat: -33, lon: 151, dist: 250 },  // Australia
+  ];
 
-    const results = await Promise.allSettled(
-      regions.map(async (region) => {
-        const res = await fetch(
-          `https://api.adsb.lol/v2/lat/${region.lat}/lon/${region.lon}/dist/${region.dist}`,
-          {
-            signal: AbortSignal.timeout(4500),
+  const providers = [
+    (r) => `https://api.adsb.lol/v2/lat/${r.lat}/lon/${r.lon}/dist/${r.dist}`,
+    (r) => `https://opendata.adsb.fi/api/v2/lat/${r.lat}/lon/${r.lon}/dist/${r.dist}`,
+  ];
+
+  for (const buildUrl of providers) {
+    try {
+      const results = await Promise.allSettled(
+        regions.map(async (region) => {
+          const res = await fetch(buildUrl(region), {
+            signal: AbortSignal.timeout(4000),
+            headers: { 'User-Agent': 'AeroTrack/1.0 (open-source flight tracker)' },
             cache: 'no-store',
-          }
-        );
-        if (!res.ok) throw new Error(`ADSB.lol returned ${res.status}`);
-        return res.json();
-      })
-    );
+          });
+          if (!res.ok) throw new Error(`Upstream returned ${res.status}`);
+          return res.json();
+        })
+      );
 
-    const byHex = new Map();
-    for (const outcome of results) {
-      if (outcome.status !== 'fulfilled') continue;
-      const list = Array.isArray(outcome.value?.ac) ? outcome.value.ac : [];
-      for (const ac of list) {
-        const key = (ac.hex || ac.icao || '').toLowerCase();
-        if (key && !byHex.has(key)) byHex.set(key, ac);
+      const byHex = new Map();
+      for (const outcome of results) {
+        if (outcome.status !== 'fulfilled') continue;
+        const rawList = outcome.value?.ac ?? outcome.value?.aircraft;
+        const list = Array.isArray(rawList) ? rawList : [];
+        for (const ac of list) {
+          const key = (ac.hex || ac.icao || '').toLowerCase();
+          if (key && !byHex.has(key)) byHex.set(key, ac);
+        }
       }
-    }
 
-    if (byHex.size > 0) {
-      const states = adsbResponseToStates({ ac: [...byHex.values()] });
-      const result = { states, time: Math.floor(Date.now() / 1000) };
-      cachedData = result;
-      cacheTime = Date.now();
-      return result;
+      if (byHex.size > 0) {
+        const states = adsbResponseToStates({ ac: [...byHex.values()] });
+        const result = { states, time: Math.floor(Date.now() / 1000) };
+        cachedData = result;
+        cacheTime = Date.now();
+        return result;
+      }
+    } catch (err) {
+      console.warn('Regional fallback failed:', err.message);
     }
-  } catch (err) {
-    console.warn('ADSB.lol fallback failed:', err.message);
   }
 
   // If we have any cached data, return it even if stale
