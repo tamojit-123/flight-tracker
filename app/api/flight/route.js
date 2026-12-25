@@ -25,7 +25,7 @@ export async function GET(req) {
       ? `https://opensky-network.org/api/states/all?icao24=${icao24.toLowerCase()}`
       : `https://opensky-network.org/api/states/all`;
     const res = await fetch(url, {
-      signal: AbortSignal.timeout(5000),
+      signal: AbortSignal.timeout(3500),
       headers: { 'User-Agent': 'AeroTrack/1.0 (open-source flight tracker)' },
       cache: 'no-store',
     });
@@ -41,25 +41,37 @@ export async function GET(req) {
     }
   } catch (e) {}
 
-  const fallbackUrl = icao24
-    ? `https://api.adsb.lol/v2/icao/${icao24.toLowerCase()}`
+  const fallbackUrls = icao24
+    ? [
+        `https://api.adsb.lol/v2/icao/${icao24.toLowerCase()}`,
+        `https://opendata.adsb.fi/api/v2/icao/${icao24.toLowerCase()}`,
+      ]
     : callsign
-    ? `https://api.adsb.lol/v2/callsign/${encodeURIComponent(callsign.toUpperCase().trim())}`
-    : null;
+    ? [
+        `https://api.adsb.lol/v2/callsign/${encodeURIComponent(callsign.toUpperCase().trim())}`,
+        `https://opendata.adsb.fi/api/v2/callsign/${encodeURIComponent(callsign.toUpperCase().trim())}`,
+      ]
+    : [];
 
-  if (!fallbackUrl) return Response.json({ states: [] });
+  if (fallbackUrls.length === 0) return Response.json({ states: [] });
 
-  try {
-    const res = await fetch(fallbackUrl, { signal: AbortSignal.timeout(5000), cache: 'no-store' });
-    if (!res.ok) {
-      return Response.json({ error: 'All upstream APIs failed' }, { status: 503 });
+  for (const fallbackUrl of fallbackUrls) {
+    try {
+      const res = await fetch(fallbackUrl, {
+        signal: AbortSignal.timeout(4000),
+        headers: { 'User-Agent': 'AeroTrack/1.0 (open-source flight tracker)' },
+        cache: 'no-store',
+      });
+      if (!res.ok) continue;
+      const data = await res.json();
+      return Response.json({
+        states: adsbResponseToStates(data),
+        time: Math.floor(Date.now() / 1000),
+      });
+    } catch {
+      // try next fallback provider
     }
-    const data = await res.json();
-    return Response.json({
-      states: adsbResponseToStates(data),
-      time: Math.floor(Date.now() / 1000),
-    });
-  } catch {
-    return Response.json({ error: 'All upstream APIs failed' }, { status: 503 });
   }
+
+  return Response.json({ error: 'All upstream APIs failed' }, { status: 503 });
 }
