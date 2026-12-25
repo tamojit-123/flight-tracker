@@ -6,7 +6,7 @@ export function FlightPathLayer({ map, positionHistory = [] }) {
   const layerAddedRef = useRef(false);
 
   useEffect(() => {
-    if (!map || !positionHistory || positionHistory.length < 2 || !map.loaded()) return;
+    if (!map || !positionHistory || positionHistory.length < 2 || !map.isStyleLoaded()) return;
 
     const coordinates = positionHistory.map(p => [p.longitude, p.latitude]);
 
