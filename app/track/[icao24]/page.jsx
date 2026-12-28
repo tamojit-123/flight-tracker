@@ -34,7 +34,7 @@ export default function TrackPage() {
   const [showGraph, setShowGraph] = useState(false);
   const [error, setError] = useState(null);
 
-  const { altitudeHistory, positionHistory, pushAltitude, pushPosition, clearHistory } = useFlightStore();
+  const { altitudeHistory, positionHistory, pushAltitude, pushPosition, clearHistory, setTrackedFlight } = useFlightStore();
 
   const fetchFlight = useCallback(async () => {
     if (!icao24) return;
@@ -63,6 +63,7 @@ export default function TrackPage() {
             squawk: s[14],
           };
           setFlight(flightData);
+          setTrackedFlight(flightData);
           pushAltitude({ time: Date.now(), altitude: flightData.baro_altitude || 0 });
           pushPosition({ 
             time: Date.now(), 
@@ -83,16 +84,20 @@ export default function TrackPage() {
     } finally {
       setIsLoading(false);
     }
-  }, [icao24, pushAltitude, pushPosition]);
+  }, [icao24, pushAltitude, pushPosition, setTrackedFlight]);
 
   useEffect(() => {
     if (icao24) {
       clearHistory();
+      setTrackedFlight(null);
       setIsLoading(true);
       setError(null);
       fetchFlight();
     }
-  }, [icao24, fetchFlight, clearHistory]);
+    return () => {
+      setTrackedFlight(null);
+    };
+  }, [icao24, fetchFlight, clearHistory, setTrackedFlight]);
 
   useEffect(() => {
     if (flight) {

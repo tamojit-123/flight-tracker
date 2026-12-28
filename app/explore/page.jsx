@@ -271,7 +271,7 @@ export default function ExplorePage() {
   const [isLoading, setIsLoading] = useState(true);
   const [selectedFlight, setSelectedFlight] = useState(null);
   const [error, setError] = useState(null);
-  const { filterOpen, setFilterOpen } = useUIStore();
+  const { filterOpen, setFilterOpen, setSelectedFlight: setStoreSelectedFlight } = useUIStore();
   const [showDetail, setShowDetail] = useState(false);
   const hasFlightsRef = useRef(false);
 
@@ -329,14 +329,22 @@ export default function ExplorePage() {
     const flight = filteredFlights.find(f => f.icao24 === flightProps.icao24);
     if (flight) {
       setSelectedFlight(flight);
+      setStoreSelectedFlight(flight);
       setShowDetail(true);
     }
-  }, [filteredFlights]);
+  }, [filteredFlights, setStoreSelectedFlight]);
 
   const handleCloseDetail = () => {
     setShowDetail(false);
     setSelectedFlight(null);
+    setStoreSelectedFlight(null);
   };
+
+  useEffect(() => {
+    return () => {
+      setStoreSelectedFlight(null);
+    };
+  }, [setStoreSelectedFlight]);
 
   return (
     <>
