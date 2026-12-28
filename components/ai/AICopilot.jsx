@@ -6,6 +6,7 @@ import { notifications } from '@mantine/notifications';
 import { motion, AnimatePresence } from 'motion/react';
 import { IconPlane, IconSend, IconX } from '@tabler/icons-react';
 import { useUIStore } from '@/store/uiStore';
+import { useFlightStore } from '@/store/flightStore';
 import { useChatStore } from '@/store/chatStore';
 import { MessageBubble, EmptyChat } from './MessageBubble';
 import { ThinkingPulse } from './ThinkingPulse';
@@ -22,7 +23,8 @@ export function AICopilot() {
   const scrollRef = useRef(null);
   const inputRef = useRef(null);
 
-  const { copilotOpen, setCopilotOpen } = useUIStore();
+  const { copilotOpen, setCopilotOpen, selectedFlight } = useUIStore();
+  const { trackedFlight } = useFlightStore();
   const { messages, addMessage, appendToken, setStreaming, clearChat } = useChatStore();
 
   useEffect(() => {
@@ -64,6 +66,36 @@ export function AICopilot() {
 
     const aiMessage = { role: 'assistant', content: '', isStreaming: true };
     addMessage(aiMessage);
+    setStreaming(true);
+
+    const activeFlight = trackedFlight || selectedFlight;
+    const flightContext = activeFlight
+      ? {
+          icao24: activeFlight.icao24,
+          callsign: activeFlight.callsign,
+          origin_country: activeFlight.origin_country,
+          baro_altitude: activeFlight.baro_altitude,
+          velocity: activeFlight.velocity,
+          true_track: activeFlight.true_track,
+          vertical_rate: activeFlight.vertical_rate,
+          on_ground: activeFlight.on_ground,
+          squawk: activeFlight.squawk,
+          latitude: activeFlight.latitude,
+          longitude: activeFlight.longitude,
+        }
+      : undefined;
+
+    const finalizeStreamingMessage = () => {
+      const msgs = useChatStore.getState().messages;
+      const lastMsg = msgs[msgs.length - 1];
+      if (lastMsg && lastMsg.isStreaming) {
+        useChatStore.setState({
+          messages: msgs.map((m, i) =>
+            i === msgs.length - 1 ? { ...m, isStreaming: false } : m
+          ),
+        });
+      }
+    };
 
     try {
       const response = await fetch('/api/chat', {
@@ -71,12 +103,17 @@ export function AICopilot() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           messages: messages.slice(-MAX_HISTORY).concat(userMessage),
-          flightContext: null,
+          flightContext,
         }),
       });
 
       if (!response.ok) {
-        throw new Error('Chat API error');
+        const errData = await response.json().catch(() => null);
+        throw new Error(errData?.error || `Chat API error (${response.status})`);
+      }
+
+      if (!response.body) {
+        throw new Error('Empty response stream from Chat API');
       }
 
       const reader = response.body.getReader();
@@ -95,49 +132,48 @@ export function AICopilot() {
           if (line.startsWith('data: ')) {
             const data = line.slice(6);
             if (data === '[DONE]') {
-              setStreaming(false);
-              const msgs = useChatStore.getState().messages;
-              const lastMsg = msgs[msgs.length - 1];
-              if (lastMsg && lastMsg.isStreaming) {
-                useChatStore.setState({
-                  messages: msgs.map((m, i) =>
-                    i === msgs.length - 1 ? { ...m, isStreaming: false } : m
-                  ),
-                });
-              }
+              finalizeStreamingMessage();
             } else {
+              let parsed;
               try {
-                const parsed = JSON.parse(data);
-                if (parsed.token) {
-                  appendToken(parsed.token);
-                } else if (parsed.error) {
-                  console.error('Chat error:', parsed.error);
-                }
-              } catch (e) {
-                // Ignore parse errors for partial data
+                parsed = JSON.parse(data);
+              } catch {
+                // Ignore partial JSON frames
+                continue;
+              }
+              if (parsed.token) {
+                appendToken(parsed.token);
+              } else if (parsed.error) {
+                throw new Error(parsed.error);
               }
             }
           }
         }
       }
+
+      finalizeStreamingMessage();
     } catch (err) {
       console.error('Chat error:', err);
       notifications.show({
         title: 'Chat Error',
-        message: 'Failed to get AI response. Please try again.',
+        message: err?.message || 'Failed to get AI response. Please try again.',
         color: 'red',
       });
 
       const msgs = useChatStore.getState().messages;
-      if (msgs.length && msgs[msgs.length - 1].isStreaming) {
+      const lastMsg = msgs[msgs.length - 1];
+      if (lastMsg && lastMsg.isStreaming) {
         useChatStore.setState({
-          messages: msgs.slice(0, -1),
+          messages: lastMsg.content
+            ? msgs.map((m, i) => (i === msgs.length - 1 ? { ...m, isStreaming: false } : m))
+            : msgs.slice(0, -1),
         });
       }
     } finally {
+      setStreaming(false);
       setIsLoading(false);
     }
-  }, [input, isLoading, messages, addMessage, appendToken, setStreaming]);
+  }, [input, isLoading, messages, trackedFlight, selectedFlight, addMessage, appendToken, setStreaming]);
 
   const handleKeyDown = (e) => {
     if (e.key === 'Enter' && !e.shiftKey) {

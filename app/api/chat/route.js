@@ -8,7 +8,7 @@ const bodySchema = z.object({
     role: z.enum(['user', 'assistant']),
     content: z.string().max(500),
   })).max(20),
-  flightContext: z.record(z.unknown()).optional(),
+  flightContext: z.record(z.unknown()).nullable().optional(),
 });
 
 export async function POST(req) {
